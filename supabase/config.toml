@@ -1,0 +1,5 @@
+project_id = "olqdrgcgrbbbxhppbzji"
+
+[functions.manage-user]
+verify_jwt = true
+entrypoint = "./functions/manage-user/index.ts"

@@ -1,0 +1,1 @@
+GRANT UPDATE ON public.masterasset TO service_role;
