@@ -15,16 +15,18 @@ import {
   getTickets,
   raiseTicket,
   searchTicketAssets,
+  searchTicketLookup,
 } from "@/lib/tickets.functions";
 import {
   TICKET_STATUSES,
   TICKET_TYPES,
   type AssetChoice,
+  type LookupChoice,
+  type LookupKind,
   type TicketStatus,
   type TicketType,
 } from "@/lib/tickets.shared";
 import { accessQuery } from "@/lib/access.functions";
-import { masterDataQuery } from "@/lib/masterdata.functions";
 import { initialDetails, listDetails, ticketFields, type TicketField } from "@/lib/ticket-formats";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -243,19 +245,18 @@ function RaiseForm({ type, onClose }: { type: TicketType; onClose: () => void })
   const raise = useServerFn(raiseTicket);
   const qc = useQueryClient();
   const access = useQuery(accessQuery);
-  const master = useQuery(masterDataQuery);
   const staffName = access.data?.fullName ?? "";
   const fields = ticketFields(type);
   useEffect(() => {
     const id = setTimeout(() => setDebounced(text.trim()), 300);
     return () => clearTimeout(id);
   }, [text]);
-  // If the person's name arrives after the asset was chosen, fill Staff Name then.
+  // Fill Staff Name as soon as the person's name is known.
   useEffect(() => {
-    if (asset && staffName) {
+    if (staffName) {
       setDetails((prev) => (prev["staffName"] ? prev : { ...prev, staffName }));
     }
-  }, [asset, staffName]);
+  }, [staffName]);
   const results = useQuery({
     queryKey: ["ticket-assets", debounced],
     queryFn: () => searchFn({ data: { search: debounced } }),
@@ -273,42 +274,36 @@ function RaiseForm({ type, onClose }: { type: TicketType; onClose: () => void })
 
   function chooseAsset(a: AssetChoice) {
     setAsset(a);
-    setDetails(initialDetails(type, { asset: a, staffName }));
+    setDetails((prev) => {
+      const typed: Record<string, string> = {};
+      for (const field of fields) {
+        const value = prev[field.key];
+        if (!field.fill && value) typed[field.key] = value;
+      }
+      return { ...typed, ...initialDetails(type, { asset: a, staffName }) };
+    });
   }
 
   function setField(field: TicketField, value: string) {
     setDetails((prev) => {
       const next = { ...prev, [field.key]: value };
-      if (field.lookup) {
-        const isBranch = field.lookup.kind === "branches";
-        const nameKey = isBranch ? "branch_name" : "employee_name";
-        const codeKey = isBranch ? "branch_id" : "employee_id";
-        const wanted = value.trim().toLowerCase();
-        const hits = (master.data?.[field.lookup.kind] ?? []).filter(
-          (row) => (row[nameKey] ?? "").trim().toLowerCase() === wanted,
-        );
-        const code = hits.length === 1 ? hits[0]?.[codeKey] : null;
-        if (wanted && code) next[field.lookup.codeKey] = code;
-      }
       const effect = field.effects?.[value];
       if (effect) Object.assign(next, effect);
       return next;
     });
   }
 
-  function optionsFor(field: TicketField): string[] {
-    if (field.lookup) {
-      const nameKey = field.lookup.kind === "branches" ? "branch_name" : "employee_name";
-      const names = (master.data?.[field.lookup.kind] ?? []).map((row) => row[nameKey] ?? "");
-      return [...new Set(names.filter(Boolean))].sort();
-    }
-    return field.suggestions ?? [];
+  /** Picking a search result fills the name and the code together. */
+  function pickChoice(field: TicketField, choice: LookupChoice) {
+    if (!field.lookup) return;
+    const { nameKey, codeKey } = field.lookup;
+    setDetails((prev) => ({ ...prev, [nameKey]: choice.name, [codeKey]: choice.code }));
   }
 
   function renderField(field: TicketField) {
     const id = `ticket-${field.key}`;
     const value = details[field.key] ?? "";
-    const options = optionsFor(field);
+    const options = field.suggestions ?? [];
     return (
       <div key={field.key} className={field.kind === "textarea" ? "sm:col-span-2" : undefined}>
         <label className="text-sm font-medium" htmlFor={id}>
@@ -321,6 +316,15 @@ function RaiseForm({ type, onClose }: { type: TicketType; onClose: () => void })
             required={field.required}
             value={value}
             onChange={(e) => setField(field, e.target.value)}
+          />
+        ) : field.lookup ? (
+          <LookupInput
+            id={id}
+            kind={field.lookup.kind}
+            required={field.required}
+            value={value}
+            onType={(v) => setField(field, v)}
+            onPick={(choice) => pickChoice(field, choice)}
           />
         ) : (
           <>
@@ -377,15 +381,7 @@ function RaiseForm({ type, onClose }: { type: TicketType; onClose: () => void })
               <div className="text-muted-foreground">
                 {asset.employeeName ?? "—"} ({asset.employeeId ?? "—"}) · {asset.branchName ?? "—"}
               </div>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setAsset(null);
-                  setDetails({});
-                }}
-              >
+              <Button type="button" size="sm" variant="ghost" onClick={() => setAsset(null)}>
                 Change asset
               </Button>
             </div>
@@ -396,7 +392,7 @@ function RaiseForm({ type, onClose }: { type: TicketType; onClose: () => void })
               </label>
               <Input
                 id="asset-search"
-                placeholder="FAR code, serial number, description or employee"
+                placeholder="FAR code, serial number, employee name or ID, branch…"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
               />
@@ -410,7 +406,10 @@ function RaiseForm({ type, onClose }: { type: TicketType; onClose: () => void })
                         onClick={() => chooseAsset(a)}
                       >
                         <span className="font-medium">{a.farCode}</span> · {a.serialNumber ?? "—"}
-                        <div className="text-xs text-muted-foreground">{a.description}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {a.description} · {a.employeeName ?? "No user"}
+                          {a.employeeId ? ` (${a.employeeId})` : ""} · {a.branchName ?? "—"}
+                        </div>
                       </button>
                     </li>
                   ))}
@@ -419,24 +418,21 @@ function RaiseForm({ type, onClose }: { type: TicketType; onClose: () => void })
                 <p className="mt-1 text-xs text-muted-foreground">No assets found.</p>
               ) : null}
               <p className="mt-2 text-xs text-muted-foreground">
-                Choose an asset and the columns below fill in automatically.
+                Type at least 2 characters. Choose an asset and its present details fill in below;
+                change only what needs updating.
               </p>
             </div>
           )}
-          {asset ? (
-            <>
-              <div className="grid gap-3 sm:grid-cols-2">{mainFields.map(renderField)}</div>
-              {disposalFields.length ? (
-                <details className="rounded-md border p-3">
-                  <summary className="cursor-pointer text-sm font-medium">
-                    Disposal details (fill if available)
-                  </summary>
-                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                    {disposalFields.map(renderField)}
-                  </div>
-                </details>
-              ) : null}
-            </>
+          <div className="grid gap-3 sm:grid-cols-2">{mainFields.map(renderField)}</div>
+          {disposalFields.length ? (
+            <details className="rounded-md border p-3">
+              <summary className="cursor-pointer text-sm font-medium">
+                Disposal details (fill if available)
+              </summary>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                {disposalFields.map(renderField)}
+              </div>
+            </details>
           ) : null}
           {submit.error ? (
             <ErrorBanner
@@ -451,5 +447,88 @@ function RaiseForm({ type, onClose }: { type: TicketType; onClose: () => void })
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function LookupInput({
+  id,
+  kind,
+  value,
+  required,
+  onType,
+  onPick,
+}: {
+  id: string;
+  kind: LookupKind;
+  value: string;
+  required?: boolean | undefined;
+  onType: (value: string) => void;
+  onPick: (choice: LookupChoice) => void;
+}) {
+  const searchFn = useServerFn(searchTicketLookup);
+  const [open, setOpen] = useState(false);
+  const [debounced, setDebounced] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(value.trim()), 250);
+    return () => clearTimeout(t);
+  }, [value]);
+  const results = useQuery({
+    queryKey: ["ticket-lookup", kind, debounced],
+    queryFn: () => searchFn({ data: { kind, search: debounced } }),
+    enabled: open && debounced.length >= 1,
+    staleTime: 30_000,
+  });
+  return (
+    <div className="relative">
+      <Input
+        id={id}
+        autoComplete="off"
+        required={required}
+        value={value}
+        placeholder={kind === "branches" ? "Type branch name or code" : "Type name or ID"}
+        onChange={(e) => {
+          onType(e.target.value);
+          setOpen(true);
+        }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setTimeout(() => setOpen(false), 150)}
+      />
+      {open && debounced.length >= 1 ? (
+        <ul
+          role="listbox"
+          className="absolute z-50 mt-1 max-h-56 w-full overflow-y-auto rounded-md border bg-popover text-popover-foreground shadow-md"
+        >
+          {results.isFetching && !results.data ? (
+            <li className="p-2 text-xs text-muted-foreground">Searching…</li>
+          ) : results.data?.length ? (
+            results.data.map((choice) => (
+              <li key={choice.code}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={false}
+                  className="w-full p-2 text-left text-sm hover:bg-accent"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    onPick(choice);
+                    setOpen(false);
+                  }}
+                >
+                  <span className="font-medium">{choice.name}</span>
+                  <span className="text-muted-foreground"> · {choice.code}</span>
+                  {choice.detail ? (
+                    <div className="text-xs text-muted-foreground">{choice.detail}</div>
+                  ) : null}
+                </button>
+              </li>
+            ))
+          ) : (
+            <li className="p-2 text-xs text-muted-foreground">
+              No match found. You can type the value yourself.
+            </li>
+          )}
+        </ul>
+      ) : null}
+    </div>
   );
 }

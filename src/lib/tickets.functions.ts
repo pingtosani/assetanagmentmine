@@ -1,7 +1,12 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { createTicketSchema, ticketQuerySchema, updateTicketSchema } from "./tickets.shared";
+import {
+  createTicketSchema,
+  lookupQuerySchema,
+  ticketQuerySchema,
+  updateTicketSchema,
+} from "./tickets.shared";
 import { canManageTickets } from "./access.shared";
 
 export const searchTicketAssets = createServerFn({ method: "POST" })
@@ -11,6 +16,16 @@ export const searchTicketAssets = createServerFn({ method: "POST" })
     const { requireAccess } = await import("./access.server");
     const { searchAssets } = await import("./tickets.server");
     return searchAssets(data.search, await requireAccess(context.supabase, context.userId));
+  });
+
+export const searchTicketLookup = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((value) => lookupQuerySchema.parse(value))
+  .handler(async ({ data, context }) => {
+    const { requireAccess } = await import("./access.server");
+    const { searchLookup } = await import("./tickets.server");
+    await requireAccess(context.supabase, context.userId);
+    return searchLookup(data.kind, data.search);
   });
 
 export const raiseTicket = createServerFn({ method: "POST" })

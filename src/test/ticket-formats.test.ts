@@ -6,7 +6,12 @@ import {
   listDetails,
   requiredKeys,
 } from "@/lib/ticket-formats";
-import { TICKET_TYPES, createTicketSchema, type AssetChoice } from "@/lib/tickets.shared";
+import {
+  TICKET_TYPES,
+  createTicketSchema,
+  rankLookupChoices,
+  type AssetChoice,
+} from "@/lib/tickets.shared";
 
 const asset: AssetChoice = {
   id: 7,
@@ -108,5 +113,52 @@ describe("ticket formats follow the Excel sheets", () => {
     expect(rows).toContainEqual(["To User Name", "NA"]);
     expect(rows).toContainEqual(["remarks", "old note"]);
     expect(rows.map((r) => r[0])).not.toContain("Asset Code");
+  });
+
+  it("searches branches and people from both name and code fields", () => {
+    const lookupFields = (type: (typeof TICKET_TYPES)[number]) =>
+      TICKET_FORMATS[type].filter((f) => f.lookup);
+    const loc = lookupFields("Location Transfer").map((f) => f.key);
+    expect(loc).toEqual(
+      expect.arrayContaining([
+        "locationFromName",
+        "locationFromCode",
+        "locationToName",
+        "locationToCode",
+      ]),
+    );
+    const usr = lookupFields("User Transfer").map((f) => f.key);
+    expect(usr).toEqual(
+      expect.arrayContaining(["userFromName", "userFromCode", "userToName", "userToCode"]),
+    );
+    for (const f of lookupFields("User Transfer")) expect(f.lookup?.kind).toBe("employees");
+  });
+});
+
+describe("lookup ranking", () => {
+  it("removes duplicates by code, keeps details and puts best matches first", () => {
+    const out = rankLookupChoices(
+      [
+        { code: "IN0013695", name: "Barabanki", detail: null },
+        { code: "in0013695", name: "Barabanki", detail: "Lucknow Division" },
+        { code: "IN0013724", name: "New Barabanki", detail: "Lucknow Division" },
+        { code: "IN0099999", name: "Old Barabanki Road", detail: null },
+        { code: "", name: "No code", detail: null },
+        { code: "X1", name: "", detail: null },
+      ],
+      "bara",
+    );
+    expect(out.map((c) => c.code)).toEqual(["IN0013695", "IN0013724", "IN0099999"]);
+    expect(out[0]?.detail).toBe("Lucknow Division");
+  });
+
+  it("matches an exact code first and limits the list", () => {
+    const rows = Array.from({ length: 40 }, (_, i) => ({
+      code: `GK${i}`,
+      name: `Person ${i}`,
+      detail: null,
+    }));
+    expect(rankLookupChoices(rows, "GK7")[0]?.code).toBe("GK7");
+    expect(rankLookupChoices(rows, "person")).toHaveLength(15);
   });
 });

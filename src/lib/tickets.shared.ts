@@ -79,3 +79,40 @@ export type AssetChoice = {
   farLocation: string | null;
   tlName: string | null;
 };
+
+export const LOOKUP_KINDS = ["branches", "employees"] as const;
+export type LookupKind = (typeof LOOKUP_KINDS)[number];
+export const lookupQuerySchema = z.object({
+  kind: z.enum(LOOKUP_KINDS),
+  search: z.string().trim().min(1).max(100),
+});
+export type LookupChoice = { code: string; name: string; detail: string | null };
+
+type LookupRow = { code?: string | null; name?: string | null; detail?: string | null };
+
+/** Merge rows from several sources: one entry per code, best matches first. */
+export function rankLookupChoices(rows: LookupRow[], term: string, limit = 15): LookupChoice[] {
+  const wanted = term.trim().toLowerCase();
+  const byCode = new Map<string, LookupChoice>();
+  for (const row of rows) {
+    const code = (row.code ?? "").trim();
+    const name = (row.name ?? "").trim();
+    if (!code || !name) continue;
+    const key = code.toLowerCase();
+    const detail = (row.detail ?? "").trim() || null;
+    const existing = byCode.get(key);
+    if (!existing) byCode.set(key, { code, name, detail });
+    else if (!existing.detail && detail) existing.detail = detail;
+  }
+  const score = (c: LookupChoice) => {
+    const code = c.code.toLowerCase();
+    const name = c.name.toLowerCase();
+    if (code === wanted || name === wanted) return 0;
+    if (name.startsWith(wanted)) return 1;
+    if (code.startsWith(wanted)) return 2;
+    return 3;
+  };
+  return [...byCode.values()]
+    .sort((a, b) => score(a) - score(b) || a.name.localeCompare(b.name))
+    .slice(0, limit);
+}

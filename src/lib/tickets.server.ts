@@ -3,7 +3,15 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import type { Database } from "@/integrations/supabase/types";
 import { scopeByRegion } from "./access.server";
 import type { AccessContext } from "./access.shared";
-import type { AssetChoice, TicketRow, TicketStatus, TicketType } from "./tickets.shared";
+import { rankLookupChoices } from "./tickets.shared";
+import type {
+  AssetChoice,
+  LookupChoice,
+  LookupKind,
+  TicketRow,
+  TicketStatus,
+  TicketType,
+} from "./tickets.shared";
 import type { z } from "zod";
 import type { createTicketSchema, reportRangeSchema, ticketQuerySchema } from "./tickets.shared";
 
@@ -52,7 +60,15 @@ export async function searchAssets(term: string, access: AccessContext): Promise
   query = scopeByRegion(query, access);
   const { data, error } = await query
     .or(
-      ["far_code", "serial_number", "description", "employee_name", "host_name"]
+      [
+        "far_code",
+        "serial_number",
+        "description",
+        "employee_name",
+        "employee_id",
+        "host_name",
+        "branch_name",
+      ]
         .map((column) => `${column}.ilike.%${search}%`)
         .join(","),
     )
@@ -80,6 +96,62 @@ export async function searchAssets(term: string, access: AccessContext): Promise
             tlName: asset.tl_name,
           },
         ],
+  );
+}
+
+/** Branches (name + code) or people (name + ID) matching what is being typed. */
+export async function searchLookup(kind: LookupKind, term: string): Promise<LookupChoice[]> {
+  const search = cleanTerm(term);
+  if (!search) return [];
+  const like = (...columns: string[]) =>
+    columns.map((column) => `${column}.ilike.%${search}%`).join(",");
+  if (kind === "branches") {
+    const filter = like("branch_id", "branch_name");
+    const [master, assets] = await Promise.all([
+      supabaseAdmin
+        .from("branches")
+        .select("branch_id,branch_name,region_name")
+        .or(filter)
+        .order("branch_name")
+        .limit(30),
+      supabaseAdmin
+        .from("masterasset")
+        .select("branch_id,branch_name,region_name")
+        .or(filter)
+        .limit(100),
+    ]);
+    if (master.error && assets.error) throw new Error("Couldn't search branches.");
+    return rankLookupChoices(
+      [...(master.data ?? []), ...(assets.data ?? [])].map((r) => ({
+        code: r.branch_id,
+        name: r.branch_name,
+        detail: r.region_name,
+      })),
+      search,
+    );
+  }
+  const filter = like("employee_id", "employee_name");
+  const [master, assets] = await Promise.all([
+    supabaseAdmin
+      .from("employees")
+      .select("employee_id,employee_name,department")
+      .or(filter)
+      .order("employee_name")
+      .limit(30),
+    supabaseAdmin
+      .from("masterasset")
+      .select("employee_id,employee_name,department")
+      .or(filter)
+      .limit(100),
+  ]);
+  if (master.error && assets.error) throw new Error("Couldn't search people.");
+  return rankLookupChoices(
+    [...(master.data ?? []), ...(assets.data ?? [])].map((r) => ({
+      code: r.employee_id,
+      name: r.employee_name,
+      detail: r.department,
+    })),
+    search,
   );
 }
 

@@ -18,8 +18,8 @@ export type TicketField = {
   suggestions?: string[];
   /** Pre-filled when the asset is chosen. */
   fill?: (ctx: FillContext) => string;
-  /** Typing a name from the master list also fills the matching code. */
-  lookup?: { kind: "branches" | "employees"; codeKey: string };
+  /** Search-as-you-type on a name/code pair; picking a result fills both fields. */
+  lookup?: { kind: "branches" | "employees"; nameKey: string; codeKey: string };
   /** When this field gets exactly this value, also set the other fields. */
   effects?: Record<string, Record<string, string>>;
   /** Already shown in the ticket's own columns, so left out of the list's details. */
@@ -74,21 +74,28 @@ export const TICKET_FORMATS: Record<TicketType, TicketField[]> = {
       key: "locationFromName",
       label: "Location From Name",
       required: true,
+      lookup: { kind: "branches", nameKey: "locationFromName", codeKey: "locationFromCode" },
       fill: (c) => clean(c.asset.branchName),
     },
     {
       key: "locationFromCode",
       label: "Location From Code (D-1)",
       required: true,
+      lookup: { kind: "branches", nameKey: "locationFromName", codeKey: "locationFromCode" },
       fill: (c) => clean(c.asset.branchId),
     },
     {
       key: "locationToName",
       label: "To Location Name (New)",
       required: true,
-      lookup: { kind: "branches", codeKey: "locationToCode" },
+      lookup: { kind: "branches", nameKey: "locationToName", codeKey: "locationToCode" },
     },
-    { key: "locationToCode", label: "To Location Code (New)", required: true },
+    {
+      key: "locationToCode",
+      label: "To Location Code (New)",
+      required: true,
+      lookup: { kind: "branches", nameKey: "locationToName", codeKey: "locationToCode" },
+    },
     {
       key: "assetNoteCode",
       label: "Asset Note Code",
@@ -102,21 +109,28 @@ export const TICKET_FORMATS: Record<TicketType, TicketField[]> = {
       key: "userFromName",
       label: "User From Name",
       required: true,
+      lookup: { kind: "employees", nameKey: "userFromName", codeKey: "userFromCode" },
       fill: (c) => clean(c.asset.employeeName) || "NA",
     },
     {
       key: "userFromCode",
       label: "User From Code (D-1)",
       required: true,
+      lookup: { kind: "employees", nameKey: "userFromName", codeKey: "userFromCode" },
       fill: (c) => clean(c.asset.employeeId) || "NA",
     },
     {
       key: "userToName",
       label: "To User Name",
       required: true,
-      lookup: { kind: "employees", codeKey: "userToCode" },
+      lookup: { kind: "employees", nameKey: "userToName", codeKey: "userToCode" },
     },
-    { key: "userToCode", label: "To User Code (New)", required: true },
+    {
+      key: "userToCode",
+      label: "To User Code (New)",
+      required: true,
+      lookup: { kind: "employees", nameKey: "userToName", codeKey: "userToCode" },
+    },
     { key: "serialNumber", label: "Serial Number", fill: (c) => clean(c.asset.serialNumber) },
     {
       key: "assetNoteCode",
@@ -143,8 +157,18 @@ export const TICKET_FORMATS: Record<TicketType, TicketField[]> = {
   ],
   "Asset Deletion": [
     ...head,
-    { key: "branchName", label: "Branch Name", fill: (c) => clean(c.asset.branchName) },
-    { key: "branchId", label: "Branch ID", fill: (c) => clean(c.asset.branchId) },
+    {
+      key: "branchName",
+      label: "Branch Name",
+      fill: (c) => clean(c.asset.branchName),
+      lookup: { kind: "branches", nameKey: "branchName", codeKey: "branchId" },
+    },
+    {
+      key: "branchId",
+      label: "Branch ID",
+      fill: (c) => clean(c.asset.branchId),
+      lookup: { kind: "branches", nameKey: "branchName", codeKey: "branchId" },
+    },
     { key: "assetStatus", label: "Asset Status" },
     { key: "tl", label: "TL", fill: (c) => clean(c.asset.tlName) },
     { key: "decommissionDate", label: "Decommission Date", kind: "date" },
