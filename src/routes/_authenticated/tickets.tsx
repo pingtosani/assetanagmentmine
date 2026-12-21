@@ -23,6 +23,9 @@ import {
   type TicketStatus,
   type TicketType,
 } from "@/lib/tickets.shared";
+import { accessQuery } from "@/lib/access.functions";
+import { masterDataQuery } from "@/lib/masterdata.functions";
+import { initialDetails, listDetails, ticketFields, type TicketField } from "@/lib/ticket-formats";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -41,23 +44,6 @@ const toFilter = (s: { status?: string | undefined; type?: string | undefined })
 });
 const ticketsQuery = (f: Filter) =>
   queryOptions({ queryKey: ["tickets", f], queryFn: () => getTickets({ data: f }) });
-
-const FIELDS: Record<TicketType, [string, string][]> = {
-  "User Transfer": [
-    ["userFromName", "User from — name"],
-    ["userFromCode", "User from — code"],
-    ["userToName", "User to — name"],
-    ["userToCode", "User to — code"],
-  ],
-  "Location Transfer": [
-    ["locationFromName", "Location from — name"],
-    ["locationFromCode", "Location from — code"],
-    ["locationToName", "Location to — name"],
-    ["locationToCode", "Location to — code"],
-  ],
-  "Asset Deletion": [["reason", "Reason for deletion"]],
-  "Serial Number Update": [["newSerialNumber", "New serial number"]],
-};
 
 export const Route = createFileRoute("/_authenticated/tickets")({
   validateSearch: search,
@@ -172,13 +158,11 @@ function TicketsPage() {
                     </td>
                     <td className="p-2">{t.regionName ?? "—"}</td>
                     <td className="p-2 text-xs">
-                      {Object.entries(t.details)
-                        .filter(([, v]) => v)
-                        .map(([k, v]) => (
-                          <div key={k}>
-                            <span className="text-muted-foreground">{k}:</span> {v}
-                          </div>
-                        ))}
+                      {listDetails(t.ticketType, t.details).map(([label, value]) => (
+                        <div key={label}>
+                          <span className="text-muted-foreground">{label}:</span> {value}
+                        </div>
+                      ))}
                     </td>
                     <td className="p-2 whitespace-nowrap">
                       {new Date(t.createdAt).toLocaleDateString()}
@@ -258,10 +242,20 @@ function RaiseForm({ type, onClose }: { type: TicketType; onClose: () => void })
   const searchFn = useServerFn(searchTicketAssets);
   const raise = useServerFn(raiseTicket);
   const qc = useQueryClient();
+  const access = useQuery(accessQuery);
+  const master = useQuery(masterDataQuery);
+  const staffName = access.data?.fullName ?? "";
+  const fields = ticketFields(type);
   useEffect(() => {
     const id = setTimeout(() => setDebounced(text.trim()), 300);
     return () => clearTimeout(id);
   }, [text]);
+  // If the person's name arrives after the asset was chosen, fill Staff Name then.
+  useEffect(() => {
+    if (asset && staffName) {
+      setDetails((prev) => (prev["staffName"] ? prev : { ...prev, staffName }));
+    }
+  }, [asset, staffName]);
   const results = useQuery({
     queryKey: ["ticket-assets", debounced],
     queryFn: () => searchFn({ data: { search: debounced } }),
@@ -276,6 +270,86 @@ function RaiseForm({ type, onClose }: { type: TicketType; onClose: () => void })
       onClose();
     },
   });
+
+  function chooseAsset(a: AssetChoice) {
+    setAsset(a);
+    setDetails(initialDetails(type, { asset: a, staffName }));
+  }
+
+  function setField(field: TicketField, value: string) {
+    setDetails((prev) => {
+      const next = { ...prev, [field.key]: value };
+      if (field.lookup) {
+        const isBranch = field.lookup.kind === "branches";
+        const nameKey = isBranch ? "branch_name" : "employee_name";
+        const codeKey = isBranch ? "branch_id" : "employee_id";
+        const wanted = value.trim().toLowerCase();
+        const hits = (master.data?.[field.lookup.kind] ?? []).filter(
+          (row) => (row[nameKey] ?? "").trim().toLowerCase() === wanted,
+        );
+        const code = hits.length === 1 ? hits[0]?.[codeKey] : null;
+        if (wanted && code) next[field.lookup.codeKey] = code;
+      }
+      const effect = field.effects?.[value];
+      if (effect) Object.assign(next, effect);
+      return next;
+    });
+  }
+
+  function optionsFor(field: TicketField): string[] {
+    if (field.lookup) {
+      const nameKey = field.lookup.kind === "branches" ? "branch_name" : "employee_name";
+      const names = (master.data?.[field.lookup.kind] ?? []).map((row) => row[nameKey] ?? "");
+      return [...new Set(names.filter(Boolean))].sort();
+    }
+    return field.suggestions ?? [];
+  }
+
+  function renderField(field: TicketField) {
+    const id = `ticket-${field.key}`;
+    const value = details[field.key] ?? "";
+    const options = optionsFor(field);
+    return (
+      <div key={field.key} className={field.kind === "textarea" ? "sm:col-span-2" : undefined}>
+        <label className="text-sm font-medium" htmlFor={id}>
+          {field.label}
+          {field.required ? <span className="text-destructive"> *</span> : null}
+        </label>
+        {field.kind === "textarea" ? (
+          <Textarea
+            id={id}
+            required={field.required}
+            value={value}
+            onChange={(e) => setField(field, e.target.value)}
+          />
+        ) : (
+          <>
+            <Input
+              id={id}
+              type={field.kind === "date" ? "date" : "text"}
+              required={field.required}
+              readOnly={field.readOnly}
+              className={field.readOnly ? "bg-muted" : undefined}
+              list={options.length ? `${id}-options` : undefined}
+              value={value}
+              onChange={(e) => setField(field, e.target.value)}
+            />
+            {options.length ? (
+              <datalist id={`${id}-options`}>
+                {options.map((o) => (
+                  <option key={o} value={o} />
+                ))}
+              </datalist>
+            ) : null}
+          </>
+        )}
+      </div>
+    );
+  }
+
+  const mainFields = fields.filter((f) => f.group !== "disposal");
+  const disposalFields = fields.filter((f) => f.group === "disposal");
+
   return (
     <Dialog
       open
@@ -283,12 +357,12 @@ function RaiseForm({ type, onClose }: { type: TicketType; onClose: () => void })
         if (!o) onClose();
       }}
     >
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{type}</DialogTitle>
         </DialogHeader>
         <form
-          className="space-y-3"
+          className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
             if (asset) submit.mutate({ data: { assetId: asset.id, ticketType: type, details } });
@@ -303,7 +377,15 @@ function RaiseForm({ type, onClose }: { type: TicketType; onClose: () => void })
               <div className="text-muted-foreground">
                 {asset.employeeName ?? "—"} ({asset.employeeId ?? "—"}) · {asset.branchName ?? "—"}
               </div>
-              <Button type="button" size="sm" variant="ghost" onClick={() => setAsset(null)}>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setAsset(null);
+                  setDetails({});
+                }}
+              >
                 Change asset
               </Button>
             </div>
@@ -325,7 +407,7 @@ function RaiseForm({ type, onClose }: { type: TicketType; onClose: () => void })
                       <button
                         type="button"
                         className="w-full p-2 text-left text-sm hover:bg-accent"
-                        onClick={() => setAsset(a)}
+                        onClick={() => chooseAsset(a)}
                       >
                         <span className="font-medium">{a.farCode}</span> · {a.serialNumber ?? "—"}
                         <div className="text-xs text-muted-foreground">{a.description}</div>
@@ -336,31 +418,26 @@ function RaiseForm({ type, onClose }: { type: TicketType; onClose: () => void })
               ) : debounced.length >= 2 && results.isSuccess ? (
                 <p className="mt-1 text-xs text-muted-foreground">No assets found.</p>
               ) : null}
+              <p className="mt-2 text-xs text-muted-foreground">
+                Choose an asset and the columns below fill in automatically.
+              </p>
             </div>
           )}
-          {FIELDS[type].map(([key, label]) => (
-            <div key={key}>
-              <label className="text-sm font-medium" htmlFor={key}>
-                {label}
-              </label>
-              <Input
-                id={key}
-                required
-                value={details[key] ?? ""}
-                onChange={(e) => setDetails({ ...details, [key]: e.target.value })}
-              />
-            </div>
-          ))}
-          <div>
-            <label className="text-sm font-medium" htmlFor="remarks">
-              Remarks
-            </label>
-            <Textarea
-              id="remarks"
-              value={details["remarks"] ?? ""}
-              onChange={(e) => setDetails({ ...details, remarks: e.target.value })}
-            />
-          </div>
+          {asset ? (
+            <>
+              <div className="grid gap-3 sm:grid-cols-2">{mainFields.map(renderField)}</div>
+              {disposalFields.length ? (
+                <details className="rounded-md border p-3">
+                  <summary className="cursor-pointer text-sm font-medium">
+                    Disposal details (fill if available)
+                  </summary>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    {disposalFields.map(renderField)}
+                  </div>
+                </details>
+              ) : null}
+            </>
+          ) : null}
           {submit.error ? (
             <ErrorBanner
               message={

@@ -47,7 +47,7 @@ export async function searchAssets(term: string, access: AccessContext): Promise
   let query = supabaseAdmin
     .from("masterasset")
     .select(
-      "id,far_code,description,serial_number,employee_name,employee_id,branch_name,branch_id,region_name,far_location",
+      "id,far_code,description,serial_number,employee_name,employee_id,branch_name,branch_id,region_name,far_location,tl_name",
     );
   query = scopeByRegion(query, access);
   const { data, error } = await query
@@ -77,6 +77,7 @@ export async function searchAssets(term: string, access: AccessContext): Promise
             branchId: asset.branch_id,
             regionName: asset.region_name,
             farLocation: asset.far_location,
+            tlName: asset.tl_name,
           },
         ],
   );
